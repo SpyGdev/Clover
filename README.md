@@ -50,6 +50,14 @@ For the player and full-screen lyrics, enable **Redesigned UI** and restart Spot
 - [Offline WGSL compiler](harness/shader-port/wgsl/)
 - [Lyrics contract](docs%20shaders/LyricsShader.md) · [Lock Screen contract](docs%20shaders/LockScreenShader.md)
 
+## Donations
+
+If you’ve liked my work, I’d appreciate any donation to help me stay motivated and keep going.
+
+- **BTC (Bitcoin network)** - `3Bq5URW7DtHS1UHNRmcc1CUoHxydHK8fJf`
+- **ETH (Ethereum network)** - `0x58e6658b426000D49400f317212A182B48402a2d`
+- **SOL (Solana network)** - `3jbFdmjtTWt86irU8RoHGA7hMM3d4QsEBFdE667MqU2A`
+
 ## License
 
 [GNU General Public License v3.0](LICENSE)

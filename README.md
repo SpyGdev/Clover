@@ -2,7 +2,7 @@
 
 Clover is a shader port for **[Retrine](https://github.com/oneulddu/Retrine) and [Vitrine](https://github.com/My-Name-Is-Jeff/vitrine)** on iOS. It brings custom shaders to Spotify’s player, full-screen lyrics and Lock Screen artwork.
 
-> **No shader packs, IPAs or compiled builds are included here.** Bring your own shaders and a compatible host IPA. The renderer currently has one hardcoded demo, Prism.
+> **No shader packs, IPAs or compiled builds are included here.** Bring your own shaders and a compatible host IPA. Clover includes the Prism shader and a synced lyrics card.
 
 Want to support your own fork? **Pull requests are welcome.** Start with the [host adapter](harness/shader-port/companion/Host.h) and include the fork name, version and what you tested.
 
@@ -42,6 +42,14 @@ The `-d` flag enables Documents access in Files. Sign and install `out/Clover.ip
 3. Choose **Use now** or select the shader later in Clover’s settings.
 
 For the player and full-screen lyrics, enable **Redesigned UI** and restart Spotify. Lock Screen artwork requires iOS 26 or later.
+
+## 5. Lock Screen lyrics and power
+
+Choose **Clover → Lock Screen shader → Synced lyrics (built-in)** to show the current lyric, its translation when available, and the next line. The card uses the host’s lyrics and falls back to the title and artist for songs without timing.
+
+Imported lyric cards use a simple native layout by default. It recognizes common font and alignment hints. For custom templates, fonts and CSS, enable that file under **Use original design** in the same picker. Keep Spotify open while WebKit prepares those snapshots. Changing the file requires a new opt-in.
+
+Clover pauses effects in Low Power Mode or at high device temperatures. Prism reuses its Lock Screen video across tracks.
 
 ## Source and documentation
 

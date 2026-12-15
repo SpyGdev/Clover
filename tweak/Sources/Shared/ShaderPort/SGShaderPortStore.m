@@ -1,6 +1,7 @@
 // The library loads bundled shaders and local imports.
 // Plain Foundation; no Metal here, so the settings page can list files the engine never compiled.
 #import "SGShaderPort.h"
+#import <CommonCrypto/CommonDigest.h>
 #import "Core/SGCore.h"
 
 @implementation SGPortShaderParam
@@ -23,6 +24,18 @@ SGPortShader *SGShaderPortLockPick(void) {
     if (@available(iOS 26.0, *))
         return SGShaderPortOn() ? SGShaderPortPick(SGShaderPortSpotLockScreen) : nil;
     return nil;
+}
+
+NSString *SGPortCardDigest(NSData *data) {
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+    NSMutableString *result = [NSMutableString stringWithCapacity:2 * sizeof(digest)];
+    for (NSUInteger i = 0; i < sizeof(digest); i++) [result appendFormat:@"%02x", digest[i]];
+    return result;
+}
+
+BOOL SGPortUsesWebLayout(SGPortShader *pick) {
+    return pick.webLayoutPreference.length && SGFlag(pick.webLayoutPreference, NO);
 }
 
 void SGShaderPortChanged(void) {
@@ -144,6 +157,9 @@ SGPortShader *SGShaderPortRead(NSURL *url, SGShaderPortSpot folderSpot) {
             shader.identifier = [@"style:" stringByAppendingString:style[@"id"]];
             shader.name = [style[@"name"] description] ?: stem;
             shader.lockStyle = style;
+            // A new file may reuse a style ID. Key WebKit opt-ins by content.
+            shader.webLayoutPreference = [@"spotifyglass.shaderport.lockscreen.web."
+                stringByAppendingString:SGPortCardDigest(metaData)];
             return shader;
         }
         if (![body[@"msl"] isKindOfClass:NSString.class]) {
@@ -254,6 +270,15 @@ static SGPortShader *prism(SGShaderPortSpot spot) {
     return shader;
 }
 
+static SGPortShader *lyricsCard(void) {
+    SGPortShader *card = [SGPortShader new];
+    card.name = @"Synced lyrics (built-in)";
+    card.identifier = @"builtin:lyrics";
+    card.spot = SGShaderPortSpotLockScreen;
+    card.lockStyle = @{};
+    return card;
+}
+
 static NSArray<NSURL *> *contents(NSURL *folder) {
     NSError *error = nil;
     NSArray *items = [NSFileManager.defaultManager contentsOfDirectoryAtURL:folder includingPropertiesForKeys:nil
@@ -291,7 +316,7 @@ static void scan(void) {
     }];
     SGLog(@"shader port: %lu imported in %@", (unsigned long)library.count, dir);
     sg_library = [@[prism(SGShaderPortSpotPlayer), prism(SGShaderPortSpotTabBar),
-                    prism(SGShaderPortSpotLyrics), prism(SGShaderPortSpotLockScreen)] arrayByAddingObjectsFromArray:library];
+                    prism(SGShaderPortSpotLyrics), prism(SGShaderPortSpotLockScreen), lyricsCard()] arrayByAddingObjectsFromArray:library];
 }
 
 void SGShaderPortReloadLibrary(void) {

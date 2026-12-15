@@ -28,7 +28,6 @@ typedef NS_ENUM(NSInteger, SGShaderPortSpot) {
 @class SGModSection;
 #define SGCloverName @"Clover"
 #define SGCloverVersion @"0.0.1"
-#define SGCloverCredit @"Made by Spy_G"
 #define SGCloverSwitch @"Enable Clover"
 #define SGCloverSymbol @"suit.club.fill"
 UIImage *SGCloverTile(void);

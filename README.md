@@ -63,4 +63,6 @@ If you’ve liked my work, I’d appreciate any donation to help me stay motivat
 
 ## License
 
-[GNU General Public License v3.0](LICENSE)
+Clover is free to use under the [GNU General Public License v3.0](LICENSE).
+
+Please share Clover for free rather than selling copies. This is a request, not a license restriction. The GPL permits resale under its terms.

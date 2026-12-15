@@ -116,7 +116,6 @@ rootInit(id self __attribute__((ns_consumed)), SEL cmd, NSString *title, NSStrin
                     NSString *unavailable = [@"Missing host functions: " stringByAppendingString:missingAPI];
                     footer = footer ? [NSString stringWithFormat:@"%@\n\n%@", footer, unavailable] : unavailable;
                 }
-                footer = footer.length ? [footer stringByAppendingFormat:@"\n\n%@", SGCloverCredit] : SGCloverCredit;
                 return ShaderHostPage(SGCloverName, nil, ready ? SGShaderPortSections() : @[], footer);
             };
             shaders.symbol = SGCloverSymbol;

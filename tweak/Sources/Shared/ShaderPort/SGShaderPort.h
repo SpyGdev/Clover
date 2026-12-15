@@ -58,6 +58,7 @@ void SGShaderPortChanged(void);
 @property (nonatomic, copy) NSDictionary *manifest;
 @property (nonatomic, copy) NSDictionary *lockStyle;
 @property (nonatomic) BOOL workshop;
+@property (nonatomic) BOOL builtInPrism;
 @property (nonatomic, copy) NSDictionary<NSNumber *, NSURL *> *imageFiles;
 @property (nonatomic) BOOL linePass, backgroundPass;
 @property (nonatomic) float fps, scale, backgroundScale;
@@ -77,6 +78,10 @@ void SGShaderPortChanged(void);
 @end
 
 BOOL SGShaderPortOn(void);
+static inline BOOL SGCloverPaused(void) {
+    NSProcessInfo *process = NSProcessInfo.processInfo;
+    return process.lowPowerModeEnabled || process.thermalState >= NSProcessInfoThermalStateSerious;
+}
 SGPortShader *SGShaderPortLockPick(void);
 void SGShaderPortSetPick(SGShaderPortSpot spot, NSString *identifier);
 

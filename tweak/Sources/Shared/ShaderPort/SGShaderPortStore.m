@@ -229,6 +229,9 @@ SGPortShader *SGShaderPortRead(NSURL *url, SGShaderPortSpot folderSpot) {
 static SGPortShader *prism(SGShaderPortSpot spot) {
     SGPortShader *shader = [SGPortShader new];
     shader.name = @"Prism (built-in)";
+    shader.builtInPrism = YES;
+    shader.fps = 30;
+    shader.scale = .75;
     shader.identifier = @"builtin:prism";
     shader.spot = spot;
     shader.source =

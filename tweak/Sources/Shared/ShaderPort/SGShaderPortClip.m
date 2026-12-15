@@ -40,7 +40,7 @@ static BOOL writeMovie(NSURL *url, NSOperation *job, SGPortRenderer *renderer, S
     for (int i = 0; i < kFPS * kSeconds && ok; i++) @autoreleasepool {
         while (!input.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting &&
                !job.cancelled && CACurrentMediaTime() < deadline) [NSThread sleepForTimeInterval:.002];
-        if (job.cancelled || CACurrentMediaTime() >= deadline || writer.status != AVAssetWriterStatusWriting) {
+        if (job.cancelled || SGCloverPaused() || CACurrentMediaTime() >= deadline || writer.status != AVAssetWriterStatusWriting) {
             ok = NO;
             break;
         }
@@ -108,7 +108,7 @@ void SGShaderPortLockClip(SGPortShader *shader, NSString *uri, void (^done)(NSUR
     frame.playing = YES;
     frame.rate = 1;
     BOOL active = UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
-                  !NSProcessInfo.processInfo.lowPowerModeEnabled;
+                  !SGCloverPaused();
     shader.clipStatus = active ? @"Preparing clip…" : @"Checking cache…";
     NSBlockOperation *job = [NSBlockOperation new];
     sg_current = job;
@@ -116,20 +116,25 @@ void SGShaderPortLockClip(SGPortShader *shader, NSString *uri, void (^done)(NSUR
     [job addExecutionBlock:^{
         NSBlockOperation *work = weak;
         if (!work || work.cancelled) return;
-        NSMutableString *key = [NSMutableString stringWithFormat:@"shader-v2:%dx%d:%d:%d\n%@\n%@\n%g:%d\n%@:%@:%@:%@:%@\n",
-            kWidth, kHeight, kFPS, kSeconds, uri, shader.identifier, frame.duration, frame.reduceMotion,
-            feed.accent, feed.color0, feed.color1, feed.color2, feed.artworkID];
-        for (SGPortShaderParam *param in shader.params) [key appendFormat:@"%lu:%a\n", (unsigned long)param.slot, param.value];
+        // Prism's movie uses time, aspect and a fixed zero bass input. Its
+        // pixels are identical on every track. Imports can sample any field.
+        NSMutableString *key = [NSMutableString stringWithFormat:@"shader-v3:%dx%d:%d:%d\n%@\n",
+                                kWidth, kHeight, kFPS, kSeconds, shader.identifier];
+        if (!shader.builtInPrism) {
+            [key appendFormat:@"%@\n%g:%d\n%@:%@:%@:%@:%@\n", uri, frame.duration, frame.reduceMotion,
+                feed.accent, feed.color0, feed.color1, feed.color2, feed.artworkID];
+            for (SGPortShaderParam *param in shader.params) [key appendFormat:@"%lu:%a\n", (unsigned long)param.slot, param.value];
+        }
         [key appendString:shader.source];
         NSURL *file = SGMotionMadeFile(key);
         NSFileManager *manager = NSFileManager.defaultManager;
-        BOOL ready = [manager fileExistsAtPath:file.path];
+        BOOL ready = file && [manager fileExistsAtPath:file.path];
         NSString *problem = nil;
-        if (!ready && active && !work.cancelled) {
+        if (file && !ready && active && !work.cancelled && !SGCloverPaused()) {
             SGPortRenderer *renderer = [[SGPortRenderer alloc] initWithShader:shader];
             problem = renderer.problem;
             if (!problem && !work.cancelled) {
-                [renderer takeFeed:feed];
+                if (!shader.builtInPrism) [renderer takeFeed:feed];
                 NSURL *temporary = [file URLByAppendingPathExtension:NSUUID.UUID.UUIDString];
                 if (writeMovie(temporary, work, renderer, frame) && !work.cancelled)
                     ready = [manager moveItemAtURL:temporary toURL:file error:nil];

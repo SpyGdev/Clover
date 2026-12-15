@@ -17,7 +17,7 @@ static NSString *trackURI, *published, *pendingCard;
 static NSData *desiredCard;
 static NSArray *titleLines;
 static UIImage *fallbackCover;
-static BOOL waitingForMovie, triedMovie, readingPoster;
+static BOOL hadArtworkSupport, waitingForMovie, triedMovie, readingPoster;
 static NSUInteger generation;
 static NSUInteger artworkChecks;
 static dispatch_source_t cue;
@@ -59,7 +59,7 @@ static void clearOffer(void) {
     }
 }
 
-// Pause both native artwork publishers during preparation as well as playback.
+// Leave the host artwork in place until Clover has an offer.
 static BOOL takeArtwork(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSInteger choice = [defaults integerForKey:SGKeyLockScreenArtwork];
@@ -109,7 +109,7 @@ static UIImage *previewImage(UIImage *image, CGSize size) {
 }
 
 static void offer(NSURL *file, UIImage *image, NSString *identifier, NSUInteger round) API_AVAILABLE(ios(26.0)) {
-    if (!file || !image || round != generation || selected != SGShaderPortLockPick() ||
+    if (SGCloverPaused() || !file || !image || round != generation || selected != SGShaderPortLockPick() ||
         [published isEqualToString:identifier] || ![trackURI isEqual:SGURIString(SGPlayerState().track.URI)]) return;
     NSString *title = SGPlayerState().track.trackTitle;
     if (!title.length) return;
@@ -142,6 +142,7 @@ static void resetTrack(SGPortShader *pick, NSString *uri) {
     generation++;
     stopCue();
     clearOffer();
+    restoreArtwork();
     SGShaderPortCancelLockClip();
     SGPortCardsReset();
     selected.clipStatus = nil;
@@ -152,7 +153,7 @@ static void resetTrack(SGPortShader *pick, NSString *uri) {
     artworkChecks = 0;
     titleLines = nil;
     fallbackCover = nil;
-    triedMovie = waitingForMovie = readingPoster = NO;
+    hadArtworkSupport = triedMovie = waitingForMovie = readingPoster = NO;
 }
 
 static void updateMovie(void) API_AVAILABLE(ios(26.0)) {
@@ -258,28 +259,32 @@ static void update(void) {
     SGPortShader *pick = SGShaderPortLockPick();
     SPTPlayerState *state = SGPlayerState();
     NSString *uri = SGURIString(state.track.URI);
-    if (!pick || !uri.length || !state.track.trackTitle.length) {
+    if (!pick || SGCloverPaused() || !uri.length || !state.track.trackTitle.length) {
         if (selected) resetTrack(nil, nil);
         restoreArtwork();
         return;
     }
+    if (nativeChoiceChanged()) { yieldArtwork(); return; }
     if (pick != selected || ![uri isEqual:trackURI]) resetTrack(pick, uri);
     if (![MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys containsObject:MPNowPlayingInfoProperty3x4AnimatedArtwork]) {
+        if (hadArtworkSupport) resetTrack(pick, uri);
         pick.clipStatus = @"Waiting for 3:4 artwork support";
         if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive && artworkChecks++ < 6) wakeAfter(1);
         else stopCue();
         return;
     }
-    if (nativeChoiceChanged()) { yieldArtwork(); return; }
-    if (!published && !triedMovie && (!pick.lockStyle || writeBackdrop || writeStill) &&
-        UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
-        !NSProcessInfo.processInfo.lowPowerModeEnabled && takeArtwork()) {
-        dispatch_async(dispatch_get_main_queue(), ^{ update(); });
-        return;
-    }
+    hadArtworkSupport = YES;
     if (pick.lockStyle) updateCard(state);
     else {
         stopCue();
+        if (!state.isPlaying || state.isPaused) {
+            if (waitingForMovie && !readingPoster) {
+                SGShaderPortCancelLockClip();
+                waitingForMovie = triedMovie = NO;
+            }
+            if (!published && !waitingForMovie) pick.clipStatus = @"Waiting for playback";
+            return;
+        }
         updateMovie();
     }
 }
@@ -333,7 +338,7 @@ void ShaderHostInstallLockScreen(void) {
         }];
         for (NSString *name in @[SGShaderPortDidChangeNotification, SGShaderPortPaletteReadyNotification,
                                  @"spotifyglass.karaoke.linesKept", UIApplicationDidBecomeActiveNotification,
-                                 NSProcessInfoPowerStateDidChangeNotification]) {
+                                 NSProcessInfoPowerStateDidChangeNotification, NSProcessInfoThermalStateDidChangeNotification]) {
             [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if ([name isEqual:UIApplicationDidBecomeActiveNotification] ||
@@ -343,7 +348,8 @@ void ShaderHostInstallLockScreen(void) {
                         if (!waitingForMovie) triedMovie = NO;
                     }
                     if ([name isEqual:SGShaderPortPaletteReadyNotification] || [name isEqual:UIApplicationDidBecomeActiveNotification] ||
-                        [name isEqual:NSProcessInfoPowerStateDidChangeNotification]) triedMovie = NO;
+                        [name isEqual:NSProcessInfoPowerStateDidChangeNotification] ||
+                        [name isEqual:NSProcessInfoThermalStateDidChangeNotification]) triedMovie = NO;
                     update();
                 });
             }];

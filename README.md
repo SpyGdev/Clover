@@ -8,7 +8,7 @@ Want to support your own fork? **Pull requests are welcome.** Start with the [ho
 
 ## 1. Get your own shaders
 
-Obtain a compatible Workshop JSON package or player draft ZIP from its author, or write your own using the [player](docs%20shaders/PlayerShader.md), [lyrics](docs%20shaders/LyricsShader.md) or [Lock Screen](docs%20shaders/LockScreenShader.md) contract. Save the package in Files on your iPhone. You can import it after installation without rebuilding Clover.
+Obtain a compatible Workshop JSON package or player draft ZIP from its author. Save the package in Files on your iPhone. You can import it after installation without rebuilding Clover.
 
 Draft ZIP support is limited to self-contained player shaders. External images and labels aren’t supported in draft ZIPs.
 
@@ -48,7 +48,10 @@ For the player and full-screen lyrics, enable **Redesigned UI** and restart Spot
 - [Host adapters and draft importer](harness/shader-port/companion/)
 - [Renderer, settings and shader library](tweak/Sources/Shared/ShaderPort/)
 - [Offline WGSL compiler](harness/shader-port/wgsl/)
-- [Lyrics contract](docs%20shaders/LyricsShader.md) · [Lock Screen contract](docs%20shaders/LockScreenShader.md)
+
+## Disclaimer
+
+Clover is an independent project. It is not affiliated with, endorsed by, or sponsored by Spotify. You must supply your own compatible host IPA and any additional shaders. Use only software and assets you have permission to use.
 
 ## Donations
 

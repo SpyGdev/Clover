@@ -129,7 +129,7 @@ static id<MTLTexture> upload(id<MTLDevice> device, MTLPixelFormat format, int w,
             rowScale = MIN(1, size.width / MAX(1, span.size.width));
             rowOffset = centered ? size.width * .5 - CGRectGetMidX(span) * rowScale :
                 MAX(-CGRectGetMinX(span) * rowScale, MIN(0, size.width - CGRectGetMaxX(span) * rowScale));
-            // ChromaRow.baseline is relative to row.top. CoreText draws in
+            // The baseline is relative to row.top. CoreText draws in
             // absolute line coordinates; using that value twice clips wraps.
             table[2][row] = (simd_float4){CGRectGetMinY(box),box.size.height,baseline-CGRectGetMinY(box),0};
             table[3][row] = (simd_float4){size.width,0,i,0};

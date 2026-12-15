@@ -1,5 +1,5 @@
 What's new
-The app version each part of the contract first shipped in, newest first; a stable release has everything from the betas before it. A shader that lists a use from a newer version is left out of older apps' lists, and one that gets there anyway is set aside as "Needs a newer Chroma".
+The app version each part of the contract first shipped in, newest first; a stable release has everything from the betas before it. A shader that lists a use from a newer version is left out of older apps' lists, and older apps may reject it on import.
 
 Not released
 HDR: values over 1 brighter than white on screens that can show it ("hdr", HDR), in the player and the tab bar (C6)
@@ -447,7 +447,7 @@ A param may name a group: the editor and the app list params under their group's
 
 { "id": "haze", "label": "Haze", "type": "float", "min": 0, "max": 1, "default": 0.3, "group": "Background" }
 Touch
-A shader listing "touch" needs Chroma 1.1.0 beta 4 or later: older apps don't list it.
+"touch" requires host version 1.1.0 beta 4 or later.
 
 With "touch" in uses a shader sees the fingers on the player: up to four at once in touches and touchTimes, the last tap in tap, and touchCount, touchDown, sinceTouch, pinch. Touches are watched, never taken: a tap on a button still presses the button, so a shader can light up where it was pressed. Positions are in the drawn area's uv and may lie outside 0..1 (a finger below the drawn area). A finger keeps its slot from down to up; after it lifts the slot stays with phase 3 for 1 s (its touchTimes.y counting), then empties. A tap is a touch that lifted within 0.3 s and 10 points of where it went down; taps within 0.35 s and 30 points of the one before count up tap.w.
 
@@ -466,7 +466,7 @@ fn chroma(uv: vec2f) -> vec4f {
     return vec4f(frame.color2.rgb * 0.3 + frame.color0.rgb * ring, 1.0);
 }
 Layout
-A shader listing "layout" needs Chroma 1.1.0 beta 4 or later: older apps don't list it.
+"layout" requires host version 1.1.0 beta 4 or later.
 
 With "layout" in uses a shader knows where the player put its elements, in the drawn area's uv: a glow behind the play button, a halo round the cover, the scrubber drawn by the shader itself. Each element has a rect and a state; one this player doesn't have (or hides) has a zero rect and visible 0. An iPhone turned sideways has no queue button and can hide all its controls (everything but the cover and the lyrics card); Cinema has no shuffle, repeat or like.
 
@@ -530,7 +530,7 @@ fn chroma(uv: vec2f) -> vec4f {
     return vec4f(frame.color2.rgb * 0.3 + frame.accent.rgb * glow, 1.0);
 }
 State
-A shader listing "state" needs Chroma 1.1.0 beta 4 or later: older apps don't list it.
+"state" requires host version 1.1.0 beta 4 or later.
 
 With "state" in uses a shader keeps 16 vec4f of memory from frame to frame, instead of keeping values in pixels of the previous frame. It defines
 
@@ -582,12 +582,12 @@ fn chroma(uv: vec2f) -> vec4f {
     return vec4f(mix(frame.color2.rgb, frame.color0.rgb, arms * exp(-length(p))), 1.0);
 }
 Smooth
-A shader listing "smooth" needs Chroma 1.1.0 beta 4 or later: older apps don't list it.
+"smooth" requires host version 1.1.0 beta 4 or later.
 
 With "smooth": tiltSmooth (needs "tilt" too), levelSmooth and bassSmooth, eased versions for things that should drift rather than jump.
 
 Texts
-A shader listing "texts" needs Chroma 1.1.0 beta 4 or later: older apps don't list it.
+"texts" requires host version 1.1.0 beta 4 or later.
 
 With "texts" in uses and a texts list in the manifest, the app draws up to 8 lines of text for the shader, in a font and weight of its choosing, and keeps them up to date: a template of literal text and placeholders.
 
@@ -683,9 +683,9 @@ Device
 With "device" in uses a shader learns what it is drawn on (safeArea, isTablet, aspectRatio, pixelsPerPoint, landscape), so a layout can change for an iPad or landscape without guessing from resolution. The web editor's preview can be switched to an iPhone or an iPad, upright or in landscape, and fills them in for that device. On an iPhone in landscape it also has the player's Layout (Side by side or Cinema) and a Controls hidden switch, with where the cover goes then (Centred, Fill screen, No artwork). With the controls hidden every element but the cover has a zero rect and visible 0. A shader with "device" runs only on apps that know it (B10).
 
 Disc
-A shader listing "disc" needs Chroma 1.1.0 beta 4 or later: older apps don't list it.
+"disc" requires host version 1.1.0 beta 4 or later.
 
-With "disc" in uses a shader gets the playing album's CD seen from above, as two square textures that lie over each other: its print (chromaDisc) and what the print is made of (chromaDiscMaterial). It can spin the disc, light its metal and let the background show through its plastic. There is always a disc once the cover is in: the album's own CD art when chroma.pw has it (discReal 1), otherwise one the app draws from the cover (discReal 0), so a shader needs no path of its own for an album without art. discReady eases to 1 when the playing track's disc is in.
+With "disc" in uses a shader gets the playing album's CD seen from above, as two square textures that lie over each other: its print (chromaDisc) and what the print is made of (chromaDiscMaterial). It can spin the disc, light its metal and let the background show through its plastic. There is always a disc once the cover is in: the album's own CD art when available (discReal 1), otherwise one the app draws from the cover (discReal 0), so a shader needs no path of its own for an album without art. discReady eases to 1 when the playing track's disc is in.
 
 Both are read with uv over the disc's square: (0.5, 0.5) is the middle of the hole and the disc reaches the square's edges. The print is premultiplied: nothing outside the disc and in the hole, about half there where the plastic is clear (the hub, the rim), so background * (1.0 - print.a) + print.rgb puts it on anything. The material says how much of a pixel is bare metal (x), how rough its surface is (y: 0 a mirror, 1 matt) and how much is clear plastic (z); what is left inside the disc, 1.0 - x - z, is printed ink. Light the metal and the plastic, leave the ink as it is.
 
@@ -701,7 +701,7 @@ fn chroma(uv: vec2f) -> vec4f {
     return vec4f(mix(back, back * (1.0 - print.a) + print.rgb + sheen * 0.6, frame.discReady), 1.0);
 }
 Logo
-A shader listing "logo" needs Chroma 1.1.0 beta 4 or later: older apps don't list it.
+"logo" requires host version 1.1.0 beta 4 or later.
 
 With "logo" in uses a shader gets the logo of the track's first artist. An artist without a logo gets their name drawn there as white text instead, so there is always a mark and the shader has one path; logoReal says which it is (1 a logo, 0 the name). logoReady eases to 1 when the playing track's mark is in.
 
@@ -715,19 +715,19 @@ fn chroma(uv: vec2f) -> vec4f {
     return vec4f(frame.color2.rgb * 0.3 * (1.0 - mark.a) + mark.rgb * tint, 1.0);
 }
 Photo
-A shader listing "photo" needs Chroma 1.1.0 beta 4 or later: older apps don't list it.
+"photo" requires host version 1.1.0 beta 4 or later.
 
 With "photo" in uses a shader gets a photo of the track's first artist: square, read with chromaPhoto(uv) like the cover, and with mipmaps, so chromaPhotoBlur(uv, blur) gives it out of focus (Mips below says how blur runs). photoReady eases to 1 when the playing artist's photo is in. Not every artist has one, and it can take a moment to come: until then the texture is the cover's grey, so cross from the cover, mix(chromaCover(uv), chromaPhoto(uv), frame.photoReady).
 
 Mips
-A shader listing "mips" needs Chroma 1.1.0 beta 4 or later: older apps don't list it.
+"mips" requires host version 1.1.0 beta 4 or later.
 
 With "mips" in uses the cover texture has mipmaps and chromaCoverBlur(uv, blur) reads them: blur 0 is the sharp cover, 1 the whole cover as one colour, and every eighth between halves the detail left (the photo, a size larger, does so every ninth). It costs one texture read whatever the blur, where a blur of your own costs one per tap. At a strong blur the cover's few remaining pixels show as soft squares; a few reads at small offsets round the point smooth them.
 
 For a level of your own, textureSampleLevel(chromaCoverTexture, chromaSampler, vec2f(uv.x, 1.0 - uv.y), level): level 0 is the cover's 256 px, 8 its last, and the sampler mixes the two levels a fraction lies between. Without "mips" the cover has the one level, and every level reads it.
 
 Beat phase
-A shader listing "phase" needs Chroma 1.1.0 beta 4 or later: older apps don't list it.
+"phase" requires host version 1.1.0 beta 4 or later.
 
 With "phase" in uses a shader gets the song's beat as a clock: beatPhase is 0 on the beat and rises to 1 just before the next one. Where beat flashes once a beat has been heard, beatPhase knows when the next one comes, so motion can arrive on the beat instead of setting off at it: exp(-6.0 * frame.beatPhase) is a pulse, sin(CHROMA_TAU * frame.beatPhase) a swing, frame.beatPhase * frame.beatPhase a wind-up.
 
@@ -742,7 +742,7 @@ fn chromaUpdate(slot: u32, old: vec4f) -> vec4f {
     return old;
 }
 Images
-A shader listing "images" needs Chroma 1.2.0 alpha 4 or later: older apps don't list it.
+"images" requires host version 1.2.0 alpha 4 or later.
 
 With "images" in uses a shader draws pictures uploaded with it in the editor: a room to sit in, a sprite sheet, a texture to tile, a colour lookup. Up to four (two in a tab bar shader), each listed in the manifest's images and read by its id:
 

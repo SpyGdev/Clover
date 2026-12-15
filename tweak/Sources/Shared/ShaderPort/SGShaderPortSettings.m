@@ -192,7 +192,7 @@ NSArray<SGModSection *> *SGShaderPortSections(void) {
 #ifndef SG_SHADER_COMPANION
     toggle.tileImage = SGCloverTile();
 #endif
-    toggle.info = @"Use a bundled shader or import Workshop JSON or Metal source into Spotify's ChromaShaders folder. "
+    toggle.info = @"Import a Workshop JSON package or Metal source file from Files. "
                   @"The port compiles it on the iPhone and draws it over the spot it is picked for, filling the "
                   @"shader's uniforms from what the app knows: the time, the song's position, the cover's palette, "
                    @"the sound's bands. Lock Screen artwork uses a short video prepared while Spotify is active.";

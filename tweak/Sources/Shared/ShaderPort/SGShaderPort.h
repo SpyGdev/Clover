@@ -1,7 +1,7 @@
 // Workshop JSON packages (manifest and generated MSL) and standalone .metal files.
 // The renderer receives host-independent frames and line geometry from the live view.
 //
-// Files live in Files › Spotify › ChromaShaders. A .metal alone is a player shader; a sidecar
+// A standalone .metal file is a player shader; a sidecar
 // .json next to it names it and picks the spot:
 //
 //     { "name": "Aurora", "kind": "player" | "tabbar" | "lyrics" | "lock_screen",

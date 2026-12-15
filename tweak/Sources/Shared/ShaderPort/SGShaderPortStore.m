@@ -1,4 +1,4 @@
-// The library: imports shader files from the app's Documents/ChromaShaders folder and holds them.
+// The library loads bundled shaders and local imports.
 // Plain Foundation; no Metal here, so the settings page can list files the engine never compiled.
 #import "SGShaderPort.h"
 #import "Core/SGCore.h"

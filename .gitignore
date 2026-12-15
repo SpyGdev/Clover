@@ -1,0 +1,33 @@
+/build/
+/inputs/
+/.clover-work/
+.DS_Store
+/out/
+/build.*/
+target/
+__pycache__/
+*.ipa
+*.dylib
+*.a
+*.p12
+*.mobileprovision
+.env
+.*.env
+
+# Local backup and historical packaging instructions
+/reference/
+/SHA256SUMS
+/docs/shader-port/DIAGNOSIS.md
+/docs/shader-port/README.md
+
+# Local shader library, example packages and imports
+/fixtures/
+/examples/
+ChromaShaders/
+ChromaImports/
+*.zip
+*.json
+*.metal
+*.wgsl
+# Required compiler test input, never installed as a preset
+!/harness/shader-port/wgsl/tests/smoke.wgsl

@@ -56,8 +56,10 @@ void SGShaderPortChanged(void);
 @property (nonatomic, copy) NSString *source;       // the MSL text, read whole
 @property (nonatomic, copy) NSArray<SGPortShaderParam *> *params;
 @property (nonatomic, copy) NSDictionary *manifest;
-@property (nonatomic, copy) NSDictionary *lockStyle;
+@property (nonatomic, copy) NSDictionary *lockStyle; // Empty for the native card, nil for movies.
+@property (nonatomic, copy) NSString *webLayoutPreference;
 @property (nonatomic) BOOL workshop;
+@property (nonatomic) BOOL builtInPrism;
 @property (nonatomic, copy) NSDictionary<NSNumber *, NSURL *> *imageFiles;
 @property (nonatomic) BOOL linePass, backgroundPass;
 @property (nonatomic) float fps, scale, backgroundScale;
@@ -77,6 +79,12 @@ void SGShaderPortChanged(void);
 @end
 
 BOOL SGShaderPortOn(void);
+BOOL SGPortUsesWebLayout(SGPortShader *pick);
+NSString *SGPortCardDigest(NSData *data);
+static inline BOOL SGCloverPaused(void) {
+    NSProcessInfo *process = NSProcessInfo.processInfo;
+    return process.lowPowerModeEnabled || process.thermalState >= NSProcessInfoThermalStateSerious;
+}
 SGPortShader *SGShaderPortLockPick(void);
 void SGShaderPortSetPick(SGShaderPortSpot spot, NSString *identifier);
 

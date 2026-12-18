@@ -5,11 +5,11 @@
 #import "Core/SGCore.h"
 #import <WebKit/WebKit.h>
 
-// WebKit can be suspended while locked. Prepare the playing track in the foreground,
+// Compatibility renderer for imported HTML/CSS only. The user must enable
+// the original design for this file. Prepare the playing track in the foreground,
 // current cue first, keeping only compressed images and a single reusable document.
 @interface SGPortCards : NSObject <WKNavigationDelegate>
 @property SGPortShader *pick;
-@property NSString *generation;
 @property NSArray<SGKaraokeLine *> *lines;
 @property UIImage *cover;
 @property WKWebView *web;
@@ -25,7 +25,7 @@
 
 static SGPortCards *cards;
 
-NSString *SGPortCardGeneration(void) { return cards.generation; }
+BOOL SGPortHasCachedCards(void) { return cards.images.count > 0; }
 
 void SGPortCardsReset(void) {
     cards.pick.clipStatus = nil;
@@ -85,6 +85,12 @@ static NSString *stamp(SGKaraokeLine *line) {
 
 - (void)draw {
     if (cards != self || !_ready || _busy || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (SGCloverPaused() || !SGPortUsesWebLayout(_pick)) return;
+    // Paused playback only needs the current preview. Resume filling the
+    // cache from the transport observer when the song starts again.
+    if (_pending.count && _pending.firstObject.integerValue != _current &&
+        (SGPlayerState().isPaused || !SGPlayerState().isPlaying ||
+         NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateFair)) return;
     if (!_pending.count || _bytes >= 24*1024*1024) {
         _pick.clipStatus = _pending.count ? @"Partial cache" : @"Cards ready";
         _web = nil;
@@ -111,6 +117,12 @@ static NSString *stamp(SGKaraokeLine *line) {
         if (!job || job != cards) return;
         if (error || [height integerValue] <= 0) { [job failed:error]; return; }
         job.setup = nil;
+        if (SGCloverPaused() || !SGPortUsesWebLayout(job.pick) ||
+            UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+            job.busy = NO;
+            [job.pending insertObject:key atIndex:0];
+            return;
+        }
         WKSnapshotConfiguration *config = [WKSnapshotConfiguration new];
         config.snapshotWidth = @(480 / MAX(1,job.web.traitCollection.displayScale));
         [job.web takeSnapshotWithConfiguration:config completionHandler:^(UIImage *image,NSError *failure) {
@@ -135,13 +147,14 @@ static NSString *stamp(SGKaraokeLine *line) {
 
 NSData *SGPortCardFor(SGPortShader *pick, NSArray<SGKaraokeLine *> *lines, UIImage *cover,
                       NSInteger index, BOOL resting, void (^refresh)(void)) {
-    if (!pick.lockStyle || !lines.count) { SGPortCardsReset(); return nil; }
+    if (!SGPortUsesWebLayout(pick) || !lines.count) { SGPortCardsReset(); return nil; }
     NSInteger key = resting ? -index-2 : index;
+    // Keep a usable snapshot set if another artwork variant arrives while locked.
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive)
+        return cards.pick == pick && cards.lines == lines ? cards.images[@(key)] : nil;
     if (cards.pick != pick || cards.lines != lines || cards.cover != cover) {
         SGPortCardsReset();
-        if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return nil;
         SGPortCards *job = cards = [SGPortCards new];
-        job.generation = NSUUID.UUID.UUIDString;
         job.pick = pick;
         job.lines = lines;
         job.cover = cover;
@@ -164,6 +177,10 @@ NSData *SGPortCardFor(SGPortShader *pick, NSArray<SGKaraokeLine *> *lines, UIIma
             NSDictionary *setup = setupFor(pick.lockStyle,cover);
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (job != cards) return;
+                if (!SGPortUsesWebLayout(pick) || SGCloverPaused() || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+                    SGPortCardsReset();
+                    return;
+                }
                 job.setup = setup;
                 WKWebViewConfiguration *config = [WKWebViewConfiguration new];
                 config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;

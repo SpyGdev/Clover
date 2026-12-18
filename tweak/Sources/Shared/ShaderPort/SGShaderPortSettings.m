@@ -119,6 +119,7 @@ static UIViewController *pickPage(SGShaderPortSpot spot) {
         return [SGShaderPortPickIdentifier(spot) isEqualToString:@"off"];
     };
     [rows addObject:off];
+    NSMutableArray<SGModRow *> *designs = [NSMutableArray array];
     for (SGPortShader *shader in SGShaderPortLibrary()) {
         BOOL broken = shader.problem.length > 0;
         if (shader.spot != spot) continue;
@@ -130,12 +131,23 @@ static UIViewController *pickPage(SGShaderPortSpot spot) {
             return [SGShaderPortPickIdentifier(spot) isEqualToString:shader.identifier];
         };
         if (broken) row.color = UIColor.secondarySystemFillColor;
+        if (!broken && shader.webLayoutPreference.length) {
+            SGModRow *original = SGOptionRow(shader.name, nil, shader.webLayoutPreference);
+            original.changed = ^(BOOL on) {
+                if (SGShaderPortPick(spot) == shader)
+                    [NSNotificationCenter.defaultCenter postNotificationName:SGShaderPortDidChangeNotification object:@(spot)];
+            };
+            [designs addObject:original];
+        }
         [rows addObject:row];
     }
     NSMutableArray<SGModSection *> *sections = [NSMutableArray array];
     if (spot != SGShaderPortSpotLockScreen)
         [sections addObject:SGSection(nil,@[SGPageRow(@"Adjust selected shader",^{ return parameters(spot); })])];
     [sections addObject:SGSection(nil, rows)];
+    if (designs.count)
+        [sections addObject:SGNotedSection(@"Use original design", designs,
+            @"Cards use a simpler native layout by default. Turn on a card here for its full WebKit design. This can use more battery.")];
     NSString *intro = nil;
 #ifdef SG_SHADER_COMPANION
     SGModPage *page = ShaderHostPage(spotTitle(spot), intro, sections, nil);
@@ -195,7 +207,7 @@ NSArray<SGModSection *> *SGShaderPortSections(void) {
     toggle.info = @"Import a Workshop JSON package or Metal source file from Files. "
                   @"The port compiles it on the iPhone and draws it over the spot it is picked for, filling the "
                   @"shader's uniforms from what the app knows: the time, the song's position, the cover's palette, "
-                   @"the sound's bands. Lock Screen artwork uses a short video prepared while Spotify is active.";
+                   @"the sound's bands. Lock Screen shaders use short videos. Synced lyrics are drawn when iOS requests artwork.";
 
     SGModRow *rescan = SGActionRow(@"Rescan library", nil, ^{
         SGShaderPortReloadLibrary();
@@ -232,7 +244,7 @@ NSArray<SGModSection *> *SGShaderPortSections(void) {
     return @[
         SGSection(nil, @[toggle]),
         SGSection(nil, rows),
-        SGNotedSection(nil, @[import, rescan], @"Low Power Mode pauses shaders."),
+        SGNotedSection(nil, @[import, rescan], @"Low Power Mode or high device temperatures pause effects."),
         SGSection(nil, @[version,
             cloverLink(@"GitHub", @"chevron.left.forwardslash.chevron.right", @"https://github.com/SpyGdev/Clover"),
             cloverLink(@"Telegram", @"paperplane", @"https://t.me/spyg_vault"),

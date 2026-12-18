@@ -1,4 +1,4 @@
-# 🍀 Clover 🍀
+# 🍀 Clover 0.0.2
 
 Clover is a shader port for **[Retrine](https://github.com/oneulddu/Retrine) and [Vitrine](https://github.com/My-Name-Is-Jeff/vitrine)** on iOS. It brings custom shaders to Spotify’s player, full-screen lyrics and Lock Screen artwork.
 
@@ -47,9 +47,15 @@ For the player and full-screen lyrics, enable **Redesigned UI** and restart Spot
 
 Choose **Clover → Lock Screen shader → Synced lyrics (built-in)** to show the current lyric, its translation when available, and the next line. The card uses the host’s lyrics and falls back to the title and artist for songs without timing.
 
-Imported lyric cards use a simple native layout by default. It recognizes common font and alignment hints. For custom templates, fonts and CSS, enable that file under **Use original design** in the same picker. Keep Spotify open while WebKit prepares those snapshots. Changing the file requires a new opt-in.
+Under **Lock Screen shader → Card design**, choose **Native** or **Original** for each imported card. Native draws on demand and reuses artwork between lines. It recognizes 27 designs and uses a simple synced layout for other cards. Some effects look different from the CSS version. For exact HTML, fonts and CSS, choose Original and keep Spotify open while WebKit prepares snapshots. Changing the file resets this choice.
+
+Under **Clover → Performance**, Automatic selects a profile based on your device’s GPU. You can also choose Battery Saver (up to 20 FPS), Balanced (30 FPS) or Quality (60 FPS). These limits apply to live player and lyrics effects. Individual shaders can request lower rates.
 
 Clover pauses effects in Low Power Mode or at high device temperatures. Prism reuses its Lock Screen video across tracks.
+
+## Contributors
+
+Thanks to [@Spoti-fix](https://github.com/Spoti-fix) for [PR #1](https://github.com/SpyGdev/Clover/pull/1), which introduced on-demand Lock Screen lyrics, playback-aware rendering and Prism caching.
 
 ## Source and documentation
 

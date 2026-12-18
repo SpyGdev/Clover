@@ -22,6 +22,8 @@ static NSString *trackURI, *published;
 static NSData *desiredCard;
 static SGPortNativeCard *nativeCards;
 static NSString *cardNamespace;
+static NSArray *nativeKey;
+static NSString *nativeIdentifier;
 // Request callbacks run outside the main queue. A new line or track retires the old request.
 static atomic_uint_fast64_t artworkRevision;
 static NSArray *titleLines;
@@ -30,7 +32,25 @@ static BOOL hadArtworkSupport, waitingForMovie, triedMovie, readingPoster;
 static NSUInteger generation;
 static NSUInteger artworkChecks;
 static dispatch_source_t cue;
-static dispatch_queue_t writer;
+static dispatch_queue_t writer, previewer;
+
+typedef void (^CardMovieReply)(NSURL *);
+
+// Kept by the current offer. Old MediaPlayer callbacks hold a weak reference,
+// so they cannot pin a previous track's render/cache after retirement.
+@interface SGHostCardDelivery : NSObject
+@property(copy) SGPortCardImageRequest request;
+@property(copy) NSString *identifier;
+@property(copy) BOOL (^current)(void);
+@property CGSize previewSize;
+@property UIImage *preview;                         // preview queue
+@property NSURL *movieFile;                          // writer queue
+@property NSMutableArray<CardMovieReply> *waiters;   // writer queue
+@property CFTimeInterval retryMovieAfter;            // writer queue
+@end
+@implementation SGHostCardDelivery
+@end
+static SGHostCardDelivery *cardDelivery;
 
 static void update(void) API_AVAILABLE(ios(26.0));
 
@@ -51,6 +71,7 @@ static void wakeAfter(NSTimeInterval seconds) API_AVAILABLE(ios(26.0)) {
 
 static void clearOffer(void) {
     atomic_fetch_add(&artworkRevision, 1);
+    cardDelivery = nil;
     if (published) setExtras(owner, nil, nil);
     published = nil;
     if (heldArtist) {
@@ -107,7 +128,8 @@ static void yieldArtwork(void) API_AVAILABLE(ios(26.0)) {
 }
 
 static UIImage *previewImage(UIImage *image, CGSize size) {
-    if (size.width < 1 || size.height < 1 || size.width > 2048 || size.height > 2048 ||
+    if (!isfinite(size.width) || !isfinite(size.height) ||
+        size.width < 1 || size.height < 1 || size.width > 2048 || size.height > 2048 ||
         CGSizeEqualToSize(image.size, size)) return image;
     CGFloat scale = MAX(size.width / image.size.width, size.height / image.size.height);
     CGSize filled = CGSizeMake(image.size.width * scale, image.size.height * scale);
@@ -118,6 +140,93 @@ static UIImage *previewImage(UIImage *image, CGSize size) {
     return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) { [image drawInRect:rect]; }];
 }
 
+static void requestPreview(SGHostCardDelivery *job, CGSize size, void (^done)(UIImage *)) {
+    if (!job || !job.current()) { done(nil); return; }
+    dispatch_async(previewer, ^{
+        if (!job.current()) { done(nil); return; }
+        if (job.preview && CGSizeEqualToSize(job.previewSize, size)) {
+            done(job.current() ? job.preview : nil);
+            return;
+        }
+        job.request(job.current, ^(UIImage *image) {
+            if (!image || !job.current()) { done(nil); return; }
+            dispatch_async(previewer, ^{
+                if (!job.current()) { done(nil); return; }
+                UIImage *preview = CGSizeEqualToSize(job.previewSize, size) ? job.preview : nil;
+                if (!preview) {
+                    preview = previewImage(image, size);
+                    if (size.width >= 1 && size.height >= 1 && size.width*size.height <= 1024*1024) {
+                        job.preview = preview;
+                        job.previewSize = size;
+                    }
+                }
+                done(job.current() ? preview : nil);
+            });
+        });
+    });
+}
+
+static void finishMovie(SGHostCardDelivery *job, NSURL *file) {
+    NSArray<CardMovieReply> *replies = job.waiters;
+    job.waiters = nil;
+    for (CardMovieReply reply in replies) reply(job.current() ? file : nil);
+}
+
+static void requestMovie(SGHostCardDelivery *job, CardMovieReply done) {
+    if (!job || !job.current()) { done(nil); return; }
+    dispatch_async(writer, ^{
+        if (!job.current() || CACurrentMediaTime() < job.retryMovieAfter) { done(nil); return; }
+        if (job.waiters) { [job.waiters addObject:[done copy]]; return; }
+        // SGMotionMadeFile trims the shared movie cache. Don't call it on the
+        // cue timer or for a listener who only requests a preview.
+        NSURL *file = job.movieFile ?: SGMotionMadeFile(job.identifier);
+        if (!file) { done(nil); return; }
+        job.movieFile = file;
+        if ([NSFileManager.defaultManager fileExistsAtPath:file.path]) {
+            done(job.current() ? file : nil);
+            return;
+        }
+        job.waiters = [NSMutableArray arrayWithObject:[done copy]];
+        job.request(job.current, ^(UIImage *image) {
+            dispatch_async(writer, ^{
+                if (!image.CGImage || !job.current()) { finishMovie(job,nil); return; }
+                // The old host has no cancellation hook. Commit only a current,
+                // successful output so a cancelled writer cannot leave a partial
+                // file for a later seek to the same lyric.
+                NSURL *temporary = [file.URLByDeletingLastPathComponent
+                    URLByAppendingPathComponent:[NSString stringWithFormat:@"clover-pending-%@.mp4", NSUUID.UUID.UUIDString]];
+                CGSize size = SGPortCardCanvas();
+                BOOL ready;
+                if (writeLayout)
+                    ready = writeLayout(temporary, image.CGImage, NULL, nil, nil, nil, nil, size, 0, 0, job.current);
+                else if (writeBackdrop)
+                    ready = writeBackdrop(temporary, image.CGImage, size, 15, job.current);
+                else
+                    ready = writeStill(temporary, image.CGImage, nil, nil, size, 0);
+                NSFileManager *files = NSFileManager.defaultManager;
+                if (ready && job.current())
+                    ready = [files fileExistsAtPath:file.path] || [files moveItemAtURL:temporary toURL:file error:nil];
+                else ready = NO;
+                [files removeItemAtURL:temporary error:nil];
+                if (!ready && job.current()) {
+                    job.retryMovieAfter = CACurrentMediaTime() + 2;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (!job.current()) return;
+                        selected.clipStatus = @"Card encoding failed";
+                        SGLog(@"shader port: card encoding failed for %@", selected.name);
+                    });
+                } else if (ready && job.retryMovieAfter) {
+                    job.retryMovieAfter = 0;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (job.current()) selected.clipStatus = SGPortUsesWebLayout(selected) ? @"Original card ready" : @"Native card ready";
+                    });
+                }
+                finishMovie(job,ready ? file : nil);
+            });
+        });
+    });
+}
+
 // A Metal movie or a previously captured web layout already has a poster.
 static SGPortCardImageRequest readyImage(UIImage *image) {
     return ^(BOOL (^current)(void), void (^reply)(UIImage *)) {
@@ -126,7 +235,8 @@ static SGPortCardImageRequest readyImage(UIImage *image) {
 }
 
 static void offer(NSURL *file, SGPortCardImageRequest request, NSString *identifier, NSUInteger round) API_AVAILABLE(ios(26.0)) {
-    if (SGCloverPaused() || !file || !request || round != generation || selected != SGShaderPortLockPick() ||
+    BOOL card = selected.lockStyle != nil;
+    if (SGCloverPaused() || (!card && !file) || !request || round != generation || selected != SGShaderPortLockPick() ||
         [published isEqualToString:identifier] || ![trackURI isEqual:SGURIString(SGPlayerState().track.URI)]) return;
     NSString *title = SGPlayerState().track.trackTitle;
     if (!title.length) return;
@@ -139,48 +249,34 @@ static void offer(NSURL *file, SGPortCardImageRequest request, NSString *identif
         });
         return;
     }
-    BOOL card = selected.lockStyle != nil;
     uint64_t revision = atomic_fetch_add(&artworkRevision, 1) + 1;
     BOOL (^current)(void) = ^BOOL{
         return revision == atomic_load(&artworkRevision) && !SGCloverPaused();
     };
-    MPMediaItemAnimatedArtwork *art = [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:identifier
-        previewImageRequestHandler:^(CGSize size, void (^done)(UIImage *)) {
-            if (!current()) { done(nil); return; }
-            request(current, ^(UIImage *image) {
-                UIImage *preview = image && current() ? previewImage(image, size) : nil;
-                done(current() ? preview : nil);
-            });
-        } videoAssetFileURLRequestHandler:^(CGSize size, void (^done)(NSURL *)) {
-            if (!current()) { done(nil); return; }
-            if (!card) { done(file); return; }
-            // Make a file only if MediaPlayer requests video. Serialize writes
-            // and recheck the cache for simultaneous requests for this cue.
-            request(current, ^(UIImage *image) {
-                if (!image.CGImage || !current()) { done(nil); return; }
-                dispatch_async(writer, ^{
-                    if (!current()) { done(nil); return; }
-                    BOOL ready = [NSFileManager.defaultManager fileExistsAtPath:file.path];
-                    if (!ready) {
-                        CGSize canvas = CGSizeMake(480, 640);
-                        if (writeLayout)
-                            ready = writeLayout(file, image.CGImage, NULL, nil, nil, nil, nil, canvas, 0, 0, current);
-                        else if (writeBackdrop)
-                            ready = writeBackdrop(file, image.CGImage, canvas, 15, current);
-                        else
-                            ready = writeStill(file, image.CGImage, nil, nil, canvas, 0);
-                    }
-                    if (!ready && current()) {
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            if (!current()) return;
-                            selected.clipStatus = @"Card encoding failed";
-                            SGLog(@"shader port: card encoding failed for %@", selected.name);
-                        });
-                    }
-                    done(ready && current() ? file : nil);
+    MPMediaItemAnimatedArtwork *art;
+    if (card) {
+        SGHostCardDelivery *job = [SGHostCardDelivery new];
+        job.request = request;
+        job.identifier = identifier;
+        job.current = current;
+        cardDelivery = job;
+        __weak SGHostCardDelivery *weak = job;
+        art = [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:identifier
+            previewImageRequestHandler:^(CGSize size, void (^done)(UIImage *)) { requestPreview(weak, size, done); }
+            videoAssetFileURLRequestHandler:^(CGSize size, CardMovieReply done) { requestMovie(weak, done); }];
+    } else {
+        cardDelivery = nil;
+        art = [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:identifier
+            previewImageRequestHandler:^(CGSize size, void (^done)(UIImage *)) {
+                if (!current()) { done(nil); return; }
+                request(current, ^(UIImage *image) {
+                    UIImage *preview = image && current() ? previewImage(image, size) : nil;
+                    done(current() ? preview : nil);
                 });
-            });
-        }];
+            } videoAssetFileURLRequestHandler:^(CGSize size, void (^done)(NSURL *)) {
+                done(current() ? file : nil);
+            }];
+    }
     // The artist-row hook is installed at launch. Toggling its preference
     // cannot stop it live; use Retrine's title-scoped metadata compositor.
     NSString *artist = SGPlayerState().track.artistName;
@@ -191,7 +287,7 @@ static void offer(NSURL *file, SGPortCardImageRequest request, NSString *identif
     }
     setExtras(owner, @{MPNowPlayingInfoProperty3x4AnimatedArtwork: art}, title);
     published = identifier;
-    selected.clipStatus = selected.lockStyle ? @"Card ready" : @"Clip ready";
+    selected.clipStatus = !card ? @"Clip ready" : SGPortUsesWebLayout(selected) ? @"Original card ready" : @"Native card ready";
 }
 
 static void resetTrack(SGPortShader *pick, NSString *uri) {
@@ -207,6 +303,8 @@ static void resetTrack(SGPortShader *pick, NSString *uri) {
     desiredCard = nil;
     nativeCards = nil;
     cardNamespace = nil;
+    nativeKey = nil;
+    nativeIdentifier = nil;
     artworkChecks = 0;
     titleLines = nil;
     fallbackCover = nil;
@@ -251,14 +349,20 @@ static UIImage *coverFor(SPTPlayerTrack *track) {
     return fallbackCover;
 }
 
-// Snapshot only the text used by this cue. MediaPlayer may ask for a
-// preview, a video, both or neither. Do not draw until it actually asks.
-static void offerNativeCard(SPTPlayerTrack *track, SGKaraokeLine *line, SGKaraokeLine *next) API_AVAILABLE(ios(26.0)) {
+static void prepareNativeCard(SPTPlayerTrack *track) {
     UIImage *cover = coverFor(track);
     if (!nativeCards || nativeCards.cover != cover) {
-        nativeCards = [[SGPortNativeCard alloc] initWithStyle:selected.lockStyle cover:cover];
+        nativeCards = [[SGPortNativeCard alloc] initWithStyle:selected.lockStyle cover:cover
+                                                      title:track.trackTitle artist:track.artistName
+                                                      album:[track.metadata[@"album_title"] description]];
         cardNamespace = NSUUID.UUID.UUIDString;
     }
+}
+
+// Snapshot the cue without drawing. A request may come after a seek or
+// track change; the offer's revision guards both the image and the movie.
+static void offerNativeCard(SPTPlayerTrack *track, SGKaraokeLine *line, SGKaraokeLine *next, SGKaraokeLine *previous,
+                            NSInteger index, NSInteger count) API_AVAILABLE(ios(26.0)) {
     NSString *words = line ? SGKaraokeLineText(line) : nil;
     NSString *translation = line.translation;
     NSString *following = next ? SGKaraokeLineText(next) : nil;
@@ -266,16 +370,20 @@ static void offerNativeCard(SPTPlayerTrack *track, SGKaraokeLine *line, SGKaraok
         words = track.trackTitle;
         translation = track.artistName;
     }
-    // Repeated choruses and seeks within the same track can share a file.
-    // Include the text so translations arriving later refresh the artwork.
-    NSData *key = [NSJSONSerialization dataWithJSONObject:@[cardNamespace, words ?: @"", translation ?: @"", following ?: @""]
-                                                   options:0 error:nil];
-    if (!key) return;
-    NSString *identifier = [@"clover-native-" stringByAppendingString:SGPortCardDigest(key)];
-    if ([published isEqual:identifier]) return;
-    SGPortCardImageRequest request = [nativeCards requestForIdentifier:identifier line:words
-                                                          translation:translation next:following];
-    offer(SGMotionMadeFile(identifier), request, identifier, generation);
+    SGPortCardCueText *text = [[SGPortCardCueText alloc]
+        initWithLine:words translation:translation next:following previous:previous ? SGKaraokeLineText(previous) : nil
+        index:index count:count timeMs:line ? line.start : -1 nextTimeMs:next ? next.start : -1];
+    NSArray *key = nativeCards.coverOnly ? @[cardNamespace] :
+        @[cardNamespace,text.line,text.translation,text.next,text.previous,@(index),@(count),@(text.timeMs),@(text.nextTimeMs)];
+    if (![nativeKey isEqualToArray:key]) {
+        NSData *bytes = [NSJSONSerialization dataWithJSONObject:key options:0 error:nil];
+        if (!bytes) return;
+        nativeIdentifier = [@"clover-native-" stringByAppendingString:SGPortCardDigest(bytes)];
+        nativeKey = key;
+    }
+    if ([published isEqual:nativeIdentifier]) return;
+    SGPortCardImageRequest request = [nativeCards requestForIdentifier:nativeIdentifier cue:text];
+    offer(nil, request, nativeIdentifier, generation);
 }
 
 static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
@@ -284,6 +392,14 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
         return;
     }
     BOOL web = SGPortUsesWebLayout(selected);
+    if (!web) {
+        prepareNativeCard(state.track);
+        if (nativeCards.coverOnly) {
+            stopCue();
+            offerNativeCard(state.track, nil, nil, nil, 0, 0);
+            return;
+        }
+    }
     BOOL playing = state.isPlaying && !state.isPaused;
     BOOL foreground = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     // Only exact HTML layouts depend on foreground snapshots.
@@ -299,7 +415,7 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
     BOOL titleOnly = !lines.count || SGKaraokeLinesTiming(lines) == SGKaraokeTimingNone;
     if (titleOnly && !web) {
         stopCue();
-        offerNativeCard(state.track, nil, nil);
+        offerNativeCard(state.track, nil, nil, nil, 0, 0);
         return;
     }
     if (titleOnly) {
@@ -323,7 +439,9 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
         wakeAfter(MAX(.05, (timing.delayMs + 5.) / (1000. * MAX(.5, state.playbackSpeed))));
     else stopCue();
     if (!web) {
-        offerNativeCard(state.track, timing.resting ? nil : line, next);
+        NSInteger previousIndex = timing.resting ? index : index-1;
+        SGKaraokeLine *previous = previousIndex >= 0 ? lines[previousIndex] : nil;
+        offerNativeCard(state.track, timing.resting ? nil : line, next, previous, index+1, lines.count);
         return;
     }
     NSData *jpeg = SGPortCardFor(selected, lines, coverFor(state.track), index, timing.resting, ^{ update(); });
@@ -332,7 +450,7 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
     NSString *identifier = [@"shaders-still-v1-" stringByAppendingString:SGPortCardDigest(jpeg)];
     if ([published isEqual:identifier]) return;
     UIImage *image = [UIImage imageWithData:jpeg];
-    if (image.CGImage) offer(SGMotionMadeFile(identifier), readyImage(image), identifier, generation);
+    if (image.CGImage) offer(nil, readyImage(image), identifier, generation);
 }
 
 static void update(void) {
@@ -405,6 +523,8 @@ void ShaderHostInstallLockScreen(void) {
         writeStill = ShaderHostSymbol("SGLyricsClipWrite");
         writeBackdrop = ShaderHostSymbol("SGLyricsClipWriteBackdrop");
         writer = dispatch_queue_create("shaders.companion.cards",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+        previewer = dispatch_queue_create("shaders.companion.previews",
             dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
         static ShaderHostLockObserver *observer;
         observer = [ShaderHostLockObserver new];

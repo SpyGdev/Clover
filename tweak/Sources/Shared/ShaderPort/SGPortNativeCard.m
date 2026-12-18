@@ -1,199 +1,46 @@
 #import "SGPortNativeCard.h"
 
-// One worker across track changes. All drawing and cached state stay on this queue.
-static dispatch_queue_t cardQueue(void) {
-    static dispatch_queue_t queue;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        queue = dispatch_queue_create("spotifyglass.clover.card",
-            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
-    });
-    return queue;
-}
-
-typedef struct {
-    NSTextAlignment alignment;
-    CGFloat size;
-    UIFontDescriptorSystemDesign design;
-    BOOL uppercase, uppercaseAside;
-} CardLook;
-
-static NSString *trim(NSString *text) {
-    return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-}
-
-// Only literal values on the standard containers. The line inherits the card's
-// typography even if the rules appear in the opposite order.
-static CardLook cardLook(NSString *css) {
-    CardLook look = {NSTextAlignmentCenter, 34, UIFontDescriptorSystemDesignDefault, NO, NO};
-    if (!css.length) return look;
-    NSArray *properties = @[@"text-align", @"align-items", @"text-transform", @"font-size", @"font-family"];
-    NSMutableDictionary *card = [NSMutableDictionary dictionary], *line = [NSMutableDictionary dictionary];
-    for (NSString *rule in [css.lowercaseString componentsSeparatedByString:@"}"]) {
-        NSRange brace = [rule rangeOfString:@"{"];
-        if (brace.location == NSNotFound) continue;
-        BOOL isCard = NO, isLine = NO;
-        for (NSString *selector in [[rule substringToIndex:brace.location] componentsSeparatedByString:@","]) {
-            NSString *name = trim(selector);
-            if ([name isEqual:@".card"]) isCard = YES;
-            if ([name isEqual:@".line"] || [name isEqual:@".card .line"]) isLine = YES;
-        }
-        if (!isCard && !isLine) continue;
-        for (NSString *pair in [[rule substringFromIndex:NSMaxRange(brace)] componentsSeparatedByString:@";"]) {
-            NSRange colon = [pair rangeOfString:@":"];
-            if (colon.location == NSNotFound || pair.length > 256) continue;
-            NSString *name = trim([pair substringToIndex:colon.location]);
-            NSString *value = trim([pair substringFromIndex:NSMaxRange(colon)]);
-            if ([name isEqual:@"font"]) {
-                if (isCard) card[@"font-size"] = card[@"font-family"] = value;
-                if (isLine) line[@"font-size"] = line[@"font-family"] = value;
-            } else if ([properties containsObject:name]) {
-                if (isCard) card[name] = value;
-                if (isLine) line[name] = value;
-            }
-        }
-    }
-    look.uppercaseAside = [card[@"text-transform"] isEqual:@"uppercase"];
-    [card addEntriesFromDictionary:line];
-    look.uppercase = [card[@"text-transform"] isEqual:@"uppercase"];
-    NSString *align = card[@"text-align"] ?: card[@"align-items"];
-    if ([align isEqual:@"left"] || [align isEqual:@"start"] || [align isEqual:@"flex-start"])
-        look.alignment = NSTextAlignmentLeft;
-
-    NSString *family = card[@"font-family"];
-    if ([family containsString:@"mono"] || [family containsString:@"courier"]) look.design = UIFontDescriptorSystemDesignMonospaced;
-    else if ([family containsString:@"rounded"]) look.design = UIFontDescriptorSystemDesignRounded;
-    else if (([family containsString:@"serif"] && ![family containsString:@"sans-serif"]) ||
-             [family containsString:@"georgia"] || [family containsString:@"times new roman"]) look.design = UIFontDescriptorSystemDesignSerif;
-
-    // A medium line is about 7% of the 480 px card. Choose between
-    // three fitted sizes, including for a size in the font shorthand.
-    NSString *size = card[@"font-size"];
-    for (NSString *part in [size componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
-        NSString *token = [part componentsSeparatedByString:@"/"].firstObject;
-        double width = token.doubleValue;
-        if ([token hasSuffix:@"px"]) width /= 4.8;
-        else if ([token hasSuffix:@"rem"]) width *= 16 / 4.8;
-        else if ([token hasSuffix:@"em"]) width *= 4;  // Card document body is 4cqw.
-        else if (![token hasSuffix:@"cqw"] && ![token hasSuffix:@"vw"]) continue;
-        if (!isfinite(width) || width <= 0) continue;
-        if (width < 6) look.size = 28;
-        if (width >= 8) look.size = 40;
-        break;
-    }
-    return look;
-}
-
 @implementation SGPortNativeCard {
-    NSString *_css;
-    CardLook _look;
-    UIImage *_background;
-    id _lastKey;
-    UIImage *_lastImage;
+    SGPortCardDrawing *_drawing;
 }
 
-- (instancetype)initWithStyle:(NSDictionary *)style cover:(UIImage *)cover {
+- (instancetype)initWithStyle:(NSDictionary *)style cover:(UIImage *)cover
+                        title:(NSString *)title artist:(NSString *)artist album:(NSString *)album {
     if ((self = [super init])) {
         _cover = cover;
-        NSString *css = style[@"css"];
-        _css = [css isKindOfClass:NSString.class] && css.length <= 131072 ? [css copy] : @"";
+        NSURL *fonts = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"ChromaShaders/Fonts" isDirectory:YES];
+        _drawing = [[SGPortCardDrawing alloc] initWithStyleID:style[@"id"] cover:^CGImageRef{
+            // Most covers already have upright CGImage backing. Normalize
+            // other orientations once on the worker, only when requested.
+            UIImage *upright = cover;
+            if (cover && (cover.imageOrientation != UIImageOrientationUp || !cover.CGImage) &&
+                cover.size.width > 0 && cover.size.height > 0) {
+                CGFloat factor = MIN(1,640/MAX(cover.size.width,cover.size.height));
+                CGSize size = CGSizeMake(MAX(1,round(cover.size.width*factor)),MAX(1,round(cover.size.height*factor)));
+                UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+                format.scale = 1;
+                format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+                UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+                upright = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+                    [cover drawInRect:(CGRect){CGPointZero,size}];
+                }];
+            }
+            return upright.CGImage ? CGImageRetain(upright.CGImage) : NULL;
+        } title:title artist:artist album:album fontsURL:fonts];
     }
     return self;
 }
 
-// Avoid a dependency on the host's version-specific lyric drawing functions.
-// UIKit handles fallback fonts, bidirectional text and emoji on the worker.
-static NSAttributedString *label(NSString *text, CardLook look, CGFloat size, CGFloat alpha) {
-    UIFont *font = [UIFont systemFontOfSize:size weight:alpha == 1 ? UIFontWeightBold : UIFontWeightMedium];
-    UIFontDescriptor *face = [font.fontDescriptor fontDescriptorWithDesign:look.design];
-    if (face) font = [UIFont fontWithDescriptor:face size:size];
-    NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
-    paragraph.alignment = look.alignment;
-    return [[NSAttributedString alloc] initWithString:text ?: @"" attributes:@{
-        NSFontAttributeName:font, NSParagraphStyleAttributeName:paragraph,
-        NSForegroundColorAttributeName:[UIColor colorWithWhite:1 alpha:alpha]
-    }];
-}
+- (BOOL)coverOnly { return _drawing.coverOnly; }
 
-- (UIImage *)drawLine:(NSString *)line translation:(NSString *)translation next:(NSString *)next
-              current:(BOOL (^)(void))current {
-    CGSize size = CGSizeMake(480, 640);
-    if (_css) {
-        _look = cardLook(_css);
-        _css = nil;
-    }
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    format.scale = 1;
-    format.opaque = YES;
-    format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
-    if (!_background) {
-        _background = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-            CGRect bounds = (CGRect){CGPointZero, size};
-            [[UIColor colorWithWhite:.12 alpha:1] setFill];
-            UIRectFill(bounds);
-            CGSize art = self.cover.size;
-            if (art.width <= 0 || art.height <= 0) return;
-            CGFloat scale = MAX(size.width/art.width, size.height/art.height);
-            CGFloat w = art.width*scale, h = art.height*scale;
-            [self.cover drawInRect:CGRectMake((size.width-w)/2, (size.height-h)/2, w, h)];
-            [[UIColor colorWithWhite:0 alpha:.66] setFill];
-            UIRectFillUsingBlendMode(bounds, kCGBlendModeNormal);
-        }];
-        if (current && !current()) return nil;
-    }
-    if (_look.uppercase) line = line.uppercaseString;
-    if (_look.uppercaseAside) {
-        translation = translation.uppercaseString;
-        next = next.uppercaseString;
-    }
-    NSArray *labels = @[label(line, _look, _look.size, 1),
-                        label(translation, _look, 22, .84),
-                        label(next, _look, 25, .62)];
-    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        [self->_background drawAtPoint:CGPointZero];
-        NSStringDrawingOptions options = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine;
-        // Keep all three blocks inside the area between the clock and transport.
-        CGSize limits[] = {{408, 196}, {408, 84}, {408, 94}};
-        CGFloat total = 0;
-        for (NSUInteger i = 0; i < labels.count; i++) {
-            NSAttributedString *text = labels[i];
-            CGFloat h = ceil([text boundingRectWithSize:limits[i] options:options context:nil].size.height);
-            limits[i].height = text.length ? MIN(h, limits[i].height) : 0;
-            if (limits[i].height) total += limits[i].height + 12;
-        }
-        CGFloat y = floor((size.height-total+12)/2);
-        for (NSUInteger i = 0; i < labels.count; i++) {
-            if (!limits[i].height) continue;
-            [labels[i] drawWithRect:(CGRect){CGPointMake(36, y), limits[i]} options:options context:nil];
-            y += limits[i].height + 12;
-        }
-    }];
-}
-
-- (SGPortCardImageRequest)requestForIdentifier:(NSString *)identifier line:(NSString *)line
-                                  translation:(NSString *)translation next:(NSString *)next {
-    line = [line copy];
-    translation = [translation copy];
-    next = [next copy];
-    id key = identifier.length ? [identifier copy] : @[line ?: @"", translation ?: @"", next ?: @""];
+- (SGPortCardImageRequest)requestForIdentifier:(NSString *)identifier cue:(SGPortCardCueText *)cue {
+    __weak SGPortCardDrawing *weak = _drawing;
     return ^(BOOL (^current)(void), void (^reply)(UIImage *)) {
-        if (!reply) return;
-        dispatch_async(cardQueue(), ^{
-            @autoreleasepool {
-                if (current && !current()) { reply(nil); return; }
-                // Concurrent preview and video requests for this cue share one draw.
-                // Check the ID here, after any earlier draw has completed.
-                UIImage *image = [self->_lastKey isEqual:key] ? self->_lastImage :
-                    [self drawLine:line translation:translation next:next current:current];
-                if (current && !current()) { reply(nil); return; }
-                if (image) {
-                    self->_lastKey = key;
-                    self->_lastImage = image;
-                }
-                reply(image);
-            }
-        });
+        SGPortCardDrawing *drawing = weak;
+        if (!drawing) { reply(nil); return; }
+        [drawing requestCue:cue identifier:identifier current:current reply:^(CGImageRef image) {
+            reply(image ? [UIImage imageWithCGImage:image] : nil);
+        }];
     };
 }
 @end

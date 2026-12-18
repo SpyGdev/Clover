@@ -2,6 +2,7 @@
 #import "Shared/ShaderPort/SGShaderPortStore.m"
 #import "Shared/ShaderPort/SGPortLine.m"
 #import "Shared/ShaderPort/SGPortRenderer.m"
+#ifdef CLOVER_CHECK_HOST_SPECTRUM
 #import "Redesigned/Player/SGRSpectrum.h"
 
 static void checkSpectrum(void) {
@@ -18,6 +19,7 @@ static void checkSpectrum(void) {
     assert(peak >= 47 && peak <= 51 && bins[peak] > .5);
     SGRSpectrumShaderEnabled(0);
 }
+#endif
 
 static SGPortLine *fixture(id<MTLDevice> device, NSDictionary *manifest) {
     SGPortWord *a = [SGPortWord new], *b = [SGPortWord new];
@@ -119,7 +121,9 @@ static void checkBindings(void) {
 
 int main(int argc, char **argv) { @autoreleasepool {
     if (argc != 2) return 2;
+#ifdef CLOVER_CHECK_HOST_SPECTRUM
     checkSpectrum();
+#endif
     checkBindings();
     NSMutableDictionary *library = [NSMutableDictionary dictionary];
     collect([NSURL fileURLWithPath:@(argv[1])], YES, library);

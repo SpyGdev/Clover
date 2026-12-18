@@ -66,7 +66,7 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
     simd_float4 _lyricLines[4], _lyricWords[96];
     float _lyricsTiming, _imageReady[4];
     BOOL _linePass, _prism;
-    float _backgroundScale, _textAspect[4];
+    float _textAspect[4];
     NSString *_track;
     NSArray *_labels;
     UIImage *_image;

@@ -132,12 +132,18 @@ static UIViewController *pickPage(SGShaderPortSpot spot) {
         };
         if (broken) row.color = UIColor.secondarySystemFillColor;
         if (!broken && shader.webLayoutPreference.length) {
-            SGModRow *original = SGOptionRow(shader.name, nil, shader.webLayoutPreference);
-            original.changed = ^(BOOL on) {
+            NSArray *modes = @[@"Native", @"Original"];
+            SGModRow *design = SGMenuRow(shader.name, modes, ^{
+                return modes[SGPortUsesWebLayout(shader) ? 1 : 0];
+            }, ^(NSInteger index) {
+                BOOL original = index == 1;
+                if (original == SGPortUsesWebLayout(shader)) return;
+                [NSUserDefaults.standardUserDefaults setBool:original forKey:shader.webLayoutPreference];
+                SGPrefsChanged();
                 if (SGShaderPortPick(spot) == shader)
                     [NSNotificationCenter.defaultCenter postNotificationName:SGShaderPortDidChangeNotification object:@(spot)];
-            };
-            [designs addObject:original];
+            });
+            [designs addObject:design];
         }
         [rows addObject:row];
     }
@@ -146,8 +152,8 @@ static UIViewController *pickPage(SGShaderPortSpot spot) {
         [sections addObject:SGSection(nil,@[SGPageRow(@"Adjust selected shader",^{ return parameters(spot); })])];
     [sections addObject:SGSection(nil, rows)];
     if (designs.count)
-        [sections addObject:SGNotedSection(@"Use original design", designs,
-            @"Cards use a simpler native layout by default. Turn on a card here for its full WebKit design. This can use more battery.")];
+        [sections addObject:SGNotedSection(@"Card design", designs,
+            @"Native uses Clover’s artwork and typography. Choose Original to use the file’s original design in WebKit. Original can use more battery and needs foreground time to prepare.")];
     NSString *intro = nil;
 #ifdef SG_SHADER_COMPANION
     SGModPage *page = ShaderHostPage(spotTitle(spot), intro, sections, nil);
@@ -188,6 +194,43 @@ static SGModRow *cloverLink(NSString *title, NSString *symbol, NSString *url) {
     });
     row.symbol = symbol;
     return row;
+}
+
+#import "SGPortPerformance.h"
+
+static SGModRow *performanceRow(void) {
+    NSArray<NSString *> *names = @[@"Automatic", @"Battery Saver", @"Balanced", @"Quality"];
+    SGModRow *entry = SGPageRow(@"Performance", ^UIViewController *{
+        __block __weak SGModPage *picker;
+        NSArray *details = @[
+            [@"On this device: " stringByAppendingString:names[SGDeviceMode(MTLCreateSystemDefaultDevice())]],
+            @"Up to 20 FPS · 40% player resolution",
+            @"Up to 30 FPS · 55% player resolution",
+            @"Up to 60 FPS · Original shader resolution"
+        ];
+        NSMutableArray *rows = [NSMutableArray array];
+        for (NSInteger i = SGAutomatic; i <= SGQuality; i++) {
+            SGModRow *row = SGActionRow(names[i], details[i], ^{
+                [NSUserDefaults.standardUserDefaults setInteger:i forKey:SGPerformanceKey];
+                [NSNotificationCenter.defaultCenter postNotificationName:SGPerformanceChanged object:nil];
+                [picker.tableView reloadData];
+            });
+            row.checked = ^BOOL{ return SGSelectedMode() == i; };
+            [rows addObject:row];
+        }
+        NSArray *sections = @[SGNotedSection(nil, rows, @"Applies to player and lyrics effects. Clover reduces effects when your device gets hot. Low Power Mode pauses them.")];
+#ifdef SG_SHADER_COMPANION
+        SGModPage *page = ShaderHostPage(@"Performance", nil, sections, nil);
+#else
+        SGModPage *page = [[SGModPage alloc] initWithTitle:@"Performance" intro:nil sections:sections footer:nil];
+#endif
+        picker = page;
+        return page;
+    });
+    entry.symbol = @"speedometer";
+    entry.tint = UIColor.systemGreenColor;
+    entry.value = ^NSString *{ return names[SGSelectedMode()]; };
+    return entry;
 }
 
 NSArray<SGModSection *> *SGShaderPortSections(void) {
@@ -242,7 +285,7 @@ NSArray<SGModSection *> *SGShaderPortSections(void) {
     SGModRow *version = SGStatActionRow(@"Version", nil, ^NSString *{ return SGCloverVersion; }, nil);
     version.symbol = @"info.circle";
     return @[
-        SGSection(nil, @[toggle]),
+        SGSection(nil, @[toggle, performanceRow()]),
         SGSection(nil, rows),
         SGNotedSection(nil, @[import, rescan], @"Low Power Mode or high device temperatures pause effects."),
         SGSection(nil, @[version,

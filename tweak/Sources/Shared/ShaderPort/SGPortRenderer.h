@@ -33,6 +33,7 @@ SGPortFrame SGPortSnapshot(CGSize size, CGFloat scale, BOOL lyrics);
 // Optional full-screen drawable behind the controls. Lines stay in their own stage.
 @property (nonatomic, strong) id<MTLTexture> backdrop;
 @property (nonatomic) CGRect stagePixels;
+@property (nonatomic) float backgroundScale;
 - (void)takeSound:(const float *)spectrum wave:(const float *)wave;
 - (instancetype)initWithShader:(SGPortShader *)shader;
 // Mutable feeds are used on main only. A clip receives its own immutable snapshot.

@@ -1,6 +1,7 @@
 // UIKit owns the live surfaces. The same renderer, without a view or display link, writes the
 // Lock Screen movie in SGShaderPortClip.m. All view and library access stays on main.
 #import "SGPortHost.h"
+#import "SGPortPerformance.h"
 #import <CoreMotion/CoreMotion.h>
 #import "Core/SGCore.h"
 #import "Shared/Lyrics/Lyrics.h"
@@ -108,6 +109,9 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     CADisplayLink *_link;
     CFTimeInterval _started, _lastFrame, _frozenAt;
     float _frameRate;
+    SGPerformanceLimits _limits;
+    BOOL _idle;
+    double _idlePosition;
     BOOL _observesPlayer;
     uint32_t _index;
     uint64_t _analysis;
@@ -158,7 +162,7 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     for (NSString *name in @[UIApplicationDidBecomeActiveNotification, UIApplicationWillResignActiveNotification,
                              UIApplicationDidEnterBackgroundNotification, NSProcessInfoPowerStateDidChangeNotification,
-                             NSProcessInfoThermalStateDidChangeNotification])
+                             NSProcessInfoThermalStateDidChangeNotification, SGPerformanceChanged])
         [center addObserver:self selector:@selector(stateChanged:) name:name object:nil];
 
     if (!shader.builtInPrism)
@@ -205,16 +209,31 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     NSArray *uses = _shader.manifest[@"uses"];
     if ([uses isKindOfClass:NSArray.class] && [uses containsObject:@"tilt"]) {
         _tilt = [CMMotionManager new];
-        _tilt.deviceMotionUpdateInterval = 1./60;
     }
-    [self setNeedsLayout];
+    [self applyProfile];
     [self updateMotion];
+}
+
+- (void)applyProfile {
+    if (!_renderer) return;
+    SGPerformanceMode mode = SGSelectedMode();
+    _limits = SGLimits(mode == SGAutomatic ? SGDeviceMode(_renderer.device) : mode,
+                       NSProcessInfo.processInfo.thermalState);
+    _renderer.backgroundScale = MIN(_shader.backgroundScale ?: 1, _limits.scale);
+    [self setNeedsLayout];
+    [self wakeFrame];
+    _idle = NO;
+    _idlePosition = -INFINITY;
+    _frameRate = 0;
 }
 
 - (void)stateChanged:(NSNotification *)note {
     if ([note.name isEqualToString:UIApplicationWillResignActiveNotification] && NSThread.isMainThread)
         [self stop];
-    else dispatch_async(dispatch_get_main_queue(), ^{ [self updateMotion]; });
+    else dispatch_async(dispatch_get_main_queue(), ^{
+        [self applyProfile];
+        [self updateMotion];
+    });
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
@@ -328,16 +347,19 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     }
     BOOL fresh = !_link;
     if (fresh) {
+        _idle = NO;
+        _idlePosition = -INFINITY;
         self.hidden = NO;
         _lastFrame = CACurrentMediaTime();
         _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(step:)];
     }
     float rate = MIN(ceil(_shader.fps ?: 60), self.window.screen.maximumFramesPerSecond);
+    rate = MIN(rate, _limits.fps);
     if (NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateFair) rate = MIN(rate, 20.f);
     if (fresh || _frameRate != rate) {
         _frameRate = MAX(1.f, rate);
         _link.preferredFrameRateRange = CAFrameRateRangeMake(MIN(15.f, _frameRate), _frameRate, _frameRate);
-        _tilt.deviceMotionUpdateInterval = 1. / MIN(60.f, _frameRate);
+        _tilt.deviceMotionUpdateInterval = 1. / MIN(_limits.motionHz, _frameRate);
     }
     if (fresh) [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
@@ -352,12 +374,16 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CAMetalLayer *metal = (CAMetalLayer *)self.layer;
-    CGFloat scale = (self.window.screen.scale ?: self.contentScaleFactor) * (_shader.scale ?: 1);
+    CGFloat factor = _shader.scale ?: 1;
+    if (_shader.spot == SGShaderPortSpotPlayer && _limits.scale > 0) factor = MIN(factor, _limits.scale);
+    CGFloat scale = (self.window.screen.scale ?: self.contentScaleFactor) * factor;
     metal.contentsScale = scale;
     CGSize size = self.bounds.size;
     CGSize pixels = CGSizeMake(MAX(1, round(size.width * scale)), MAX(1, round(size.height * scale)));
     if (!CGSizeEqualToSize(metal.drawableSize, pixels)) {
         metal.drawableSize = pixels;
+        _idlePosition = -INFINITY;
+        if (_idle) { _idle = NO; _frameRate = 0; }
         [self wakeFrame];
     }
     [self updateMotion];
@@ -586,7 +612,24 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
             return;
         }
     }
+    // Older hosts have no resume callback. Check playback at low frequency
+    // while holding the last frame, and redraw on track changes or seeks.
+    if (!_observesPlayer && !playing && _index && fabs(state.position - _idlePosition) < .05 &&
+        [_track isEqual:SGURIString(state.track.URI)]) {
+        [self readInputs:NO];
+        if (!_idle) link.preferredFrameRateRange = CAFrameRateRangeMake(1, 5, 5);
+        _idle = YES;
+        _started += now - _lastFrame;
+        _lastFrame = now;
+        return;
+    }
+    if (_idle) {
+        _idle = NO;
+        _frameRate = 0;
+        [self updateMotion];
+    }
     if (now - _lastFrame < .92 / _frameRate && (playing || !_observesPlayer)) return;
+    _idlePosition = playing ? -INFINITY : state.position;
     [self readInputs:playing];
     CAMetalLayer *metal = (CAMetalLayer *)self.layer;
     SGPortFrame frame = SGPortSnapshot(self.bounds.size, metal.contentsScale,

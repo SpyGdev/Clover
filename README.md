@@ -1,4 +1,4 @@
-# 🍀 Clover 0.0.2
+# 🍀 Clover 🍀
 
 Clover is a shader port for **[Retrine](https://github.com/oneulddu/Retrine) and [Vitrine](https://github.com/My-Name-Is-Jeff/vitrine)** on iOS. It brings custom shaders to Spotify’s player, full-screen lyrics and Lock Screen artwork.
 
